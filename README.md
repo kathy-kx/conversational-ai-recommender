@@ -23,13 +23,13 @@ User
 N8N Chat Interface
   │  POST /chat
   ▼
-FastAPI /chat
-  ├── spacy_ner.py       ← preference extraction + session memory merge
-  ├── detect_intent()    ← route to one of 6 handlers
-  ├── cosine_similarity.py  ← similar books + general search
-  ├── genre pool + TF-IDF ranking  ← genre/preference queries
-  ├── author / popularity / beginner filters  
-  └── Groq LLM (optional) ← natural language response generation
+app/api/routes.py
+  ├── app/nlp/ner.py          ← preference extraction + session memory merge
+  ├── app/services/intent.py  ← route to one of 6 handlers
+  ├── app/services/recommender.py  ← cosine similarity, genre pool, author/popularity/beginner
+  ├── app/core/data.py        ← unified data loader (TF-IDF matrix, book dataset)
+  ├── app/core/session.py     ← in-memory session store
+  └── app/services/llm.py     ← Groq LLM (optional)
   │
   ▼
 JSON response → N8N → User
@@ -42,27 +42,51 @@ JSON response → N8N → User
 ## Project Structure
 
 ```
-├── fastapi_app.py               # FastAPI server - intent detection, session memory, all CQ handlers
-├── cosine_similarity.py         # Cosine similarity recommender (loaded by fastapi_app.py)
-├── spacy_ner.py                 # SpaCy NER — preference extraction and session memory merge
+conversational-ai-recommender/
+├── app/
+│   ├── main.py                  # FastAPI app entry point
+│   ├── core/
+│   │   ├── data.py              # Singleton data loader — books + TF-IDF (loaded once at startup)
+│   │   └── session.py           # Session store abstraction (swap Redis here if needed)
+│   ├── nlp/
+│   │   └── ner.py               # SpaCy NER — preference extraction and session memory merge
+│   ├── services/
+│   │   ├── recommender.py       # All 6 recommendation strategies
+│   │   ├── intent.py            # Intent detection (CQ1–CQ6 routing)
+│   │   └── llm.py               # Groq LLM response generation (optional)
+│   └── api/
+│       ├── routes.py            # Endpoint handlers (thin layer — calls services)
+│       └── schemas.py           # Pydantic request / response models
 │
-├── books_with_clusters.csv      # 1,985 books with genre labels and cluster assignments
-├── tfidf_matrix.npz             # Pre-computed TF-IDF sparse matrix (1985 × 5000)
-├── tfidf_vectorizer.pkl         # Fitted TF-IDF vectorizer
-├── Books.csv                    # Goodreads ratings data (for popularity ranking)
+├── data/
+│   ├── books_with_clusters.csv  # 1,985 books with genre labels and cluster assignments
+│   ├── Books.csv                # Goodreads ratings data (for popularity ranking)
+│   └── Books_categories.csv     # Genre category reference
 │
-├── Classification.ipynb         # Genre classification models (BoW/TF-IDF/LDA/Word2Vec + LR/RF/SVM)
-├── workflow.json                # N8N exported workflow
+├── models/
+│   ├── tfidf_matrix.npz         # Pre-computed TF-IDF sparse matrix (1985 × 5000)
+│   └── tfidf_vectorizer.pkl     # Fitted TF-IDF vectorizer
 │
-├── requirements.txt             # Python dependencies
-├── .env.example                 # Environment variable template
-├── User_Guide.md                # Detailed setup and usage instructions
+├── notebooks/
+│   ├── Classification.ipynb     # Genre classification models (BoW/TF-IDF/LDA/Word2Vec + LR/RF/SVM)
+│   └── clustering/
+│       └── Clustering.ipynb     # K-means clustering experiments
 │
-├── test_cases.md                # Competency questions (designed in assignment 4, for reference) and test cases
-└── test_fastapi.py              # Unit and integration tests for Chatbot-Based Book Recommendation System
+├── tests/
+│   ├── conftest.py              # pytest path setup (auto-loaded)
+│   ├── test_fastapi.py          # Unit and integration tests (70 tests)
+│   └── test_cases.md            # CQ benchmark and manual test log
+│
+├── docs/
+│   ├── N8N_SETUP.md             # N8N Docker setup and workflow configuration
+│   └── workflow.json            # N8N exported workflow (import to replicate chat interface)
+│
+├── requirements.txt
+├── .env.example
+└── .gitignore
 ```
 
-> **Jupyter Notebooks:** `Classification.ipynb` and `clustering/Clustering.ipynb` can be run in [Google Colab](https://colab.research.google.com/). Upload the notebook and the required CSV/NPZ/csv data files, then run all cells. No local Python environment needed.
+> **Notebooks:** `Classification.ipynb` and `clustering/Clustering.ipynb` can be run in [Google Colab](https://colab.research.google.com/) — upload the notebook and the required CSV/NPZ files, then run all cells.
 
 ---
 
@@ -72,32 +96,53 @@ JSON response → N8N → User
 
 A live demo is deployed and accessible without any local setup:
 
-- **Chat interface:** hosted on N8N Cloud. [Try Our Live chatbot](https://kathy-kx.app.n8n.cloud/workflow/ps1bfjRpaJ3OWZUg/621d3b?projectId=ivnuR5X22yOOs7ij&uiContext=workflow_list)
-- **Backend API:** deployed on [Render](https://chatbot-based-book-recommendation-system.onrender.com/chat) 
+- **Chat interface:** hosted on N8N Cloud. [Try the live chatbot](https://kathy-kx.app.n8n.cloud/workflow/ps1bfjRpaJ3OWZUg/621d3b?projectId=ivnuR5X22yOOs7ij&uiContext=workflow_list)
+- **Backend API:** deployed on [Render](https://chatbot-based-book-recommendation-system.onrender.com/chat)
 
-> **Note:** The Render free tier spins down after inactivity. The **first request after a period of idle may take 30–60 seconds** while the server cold-starts. Subsequent requests are fast.
+> **Note:** The Render free tier spins down after inactivity. The **first request after idle may take 30–60 seconds** while the server cold-starts. Subsequent requests are fast.
 
-The system is fully configured. All required environment variables (including LLM API keys) are securely managed on the backend, so users can immediately interact with the chatbot and receive generated responses without any setup.
-
+---
 
 ### Option 2 — Local (Docker N8N + local FastAPI)
 
+**Step 1: Install Python dependencies**
+
 ```bash
-# 1. Install Python dependencies
 pip install -r requirements.txt
 python -m spacy download en_core_web_sm
-
-# 2. Start FastAPI
-uvicorn fastapi_app:app --reload --port 8000 --host 0.0.0.0
-
-# 3. Start N8N via Docker
-docker run -d --name n8n -p 5678:5678 -v n8n_data:/home/node/.n8n n8nio/n8n
-
-# 4. Open http://localhost:5678, import workflow.json, start chatting
 ```
 
-See **[User_Guide.md](./User_Guide.md)** for detailed steps.
+**Step 2: (Optional) Configure Groq API key for LLM responses**
 
+```bash
+cp .env.example .env
+# Edit .env and set: GROQ_API_KEY=your_key_here
+```
+
+Without a key the system returns clean formatted recommendation lists — all features work normally.
+
+**Step 3: Start the FastAPI server**
+
+```bash
+uvicorn app.main:app --reload --port 8000 --host 0.0.0.0
+```
+
+- API: `http://localhost:8000`
+- Interactive docs (Swagger UI): `http://localhost:8000/docs`
+
+**Step 4: Start N8N via Docker**
+
+```bash
+docker run -d --name n8n -p 5678:5678 -v n8n_data:/home/node/.n8n n8nio/n8n
+```
+
+Open `http://localhost:5678`.
+
+**Step 5: Import workflow and start chatting**
+
+1. In N8N: click **"..."** (top right) → **Import from file** → upload `docs/workflow.json`
+2. Activate the workflow
+3. Open the **Chat** panel and start a conversation
 
 ---
 
@@ -132,34 +177,187 @@ Routing based on the Competency Questions designed in Assignment 4:
 
 ---
 
+## Example Conversations
+
+Open the N8N Chat panel (or cloud chat interface) and try these scenarios. Use the **same chat thread** to test memory accumulation.
+
+### Scenario 1: Dislike filtering + similar books
+```
+You:  I don't like military
+Bot:  [Memory: dislikes: military] Got it...
+
+You:  Show me books similar to Harry Potter
+Bot:  Returns similar books — NO military books in results
+```
+
+### Scenario 2: Like boost + general search
+```
+You:  I love history books
+Bot:  [Memory: likes: history] ...
+
+You:  The Diary of a Young Girl
+Bot:  Returns relevant books — history books boosted (score ×2)
+```
+
+### Scenario 3: Memory accumulates across turns
+```
+You:  I like sci-fi but don't like romance
+Bot:  [Memory: likes: scientific; dislikes: romantic]
+
+You:  Books similar to Dune
+Bot:  Similar to Dune, no romantic books
+
+You:  I also don't like military
+Bot:  [Memory: likes: scientific; dislikes: romantic, military]
+
+You:  Books similar to Foundation
+Bot:  Similar to Foundation, no romantic or military books
+```
+
+### Scenario 4: Preference reversal
+```
+You:  I like fiction
+You:  Actually I don't like fiction
+You:  Books similar to Harry Potter
+Bot:  Returns similar books — NO fiction (moved from liked to disliked)
+```
+
+### Scenario 5: Reset clears memory
+```
+You:  I hate romance
+You:  Reset
+You:  Books similar to Harry Potter
+Bot:  Returns results normally — no [Memory] shown, romance no longer excluded
+```
+
+---
+
+## API Reference
+
+### GET /
+Health check. Returns available genres.
+
+```json
+{ "message": "Book Recommendation API", "genres": ["fiction", "history", ...] }
+```
+
+### GET /genres
+Returns all 11 genre labels.
+
+```json
+{ "genres": ["biography", "business", "fiction", "history", "medical",
+             "military", "other", "psychology", "romantic", "scientific", "travel"] }
+```
+
+### POST /chat
+Primary chatbot endpoint used by N8N. Parses the message, updates session memory, detects intent, and returns recommendations.
+
+**Request:**
+```json
+{
+  "message": "I like sci-fi, show me books similar to Dune",
+  "session_id": "user_001",
+  "top_n": 5
+}
+```
+
+| Field | Type | Required | Default | Description |
+|-------|------|----------|---------|-------------|
+| `message` | string | Yes | — | User's natural language input |
+| `session_id` | string | No | `"default"` | Identifies the session for cross-turn memory |
+| `top_n` | integer | No | `5` | Number of recommendations to return |
+
+**Response:**
+```json
+{
+  "output": "[Memory: likes: scientific]\nBooks similar to 'Dune':\n\n1. Foundation — Isaac Asimov [scientific]",
+  "recommendations": [
+    { "Title": "Foundation", "Authors": "Isaac Asimov", "keyword_category": "scientific", "similarity_score": 0.4123 }
+  ],
+  "detected_preferences": { "preferred_genres": ["scientific"], "disliked_genres": [], "..." : "..." },
+  "session_memory": { "preferred_genres": ["scientific"], "disliked_genres": [], "..." : "..." },
+  "intent": "recommend_similar"
+}
+```
+
+### POST /recommend
+Direct recommendation endpoint with explicit preference parameters.
+
+```json
+{
+  "query": "Dune",
+  "preferred_genres": ["scientific"],
+  "disliked_genres": ["romantic"],
+  "top_n": 5
+}
+```
+
+### GET /session/{session_id}
+Returns the accumulated preferences for a session.
+
+### DELETE /session/{session_id}
+Clears all preferences for a session.
+
+---
+
+## Session Memory & Preference Detection
+
+### Supported Genres
+`fiction` · `history` · `military` · `travel` · `romantic` · `medical` · `business` · `scientific` · `psychology` · `biography` · `other`
+
+### User Input Aliases (automatically mapped)
+
+| User says | Mapped to |
+|-----------|-----------|
+| sci-fi, scifi, science fiction | scientific |
+| romance | romantic |
+| mystery, thriller, horror, fantasy | fiction |
+| self-help | psychology |
+| memoir, autobiography | biography |
+| war | military |
+| non-fiction, nonfiction | other |
+
+### Preference Detection Examples
+
+| Input | Detected |
+|-------|----------|
+| "I like sci-fi" | preferred_genres: ["scientific"] |
+| "I don't like romance" | disliked_genres: ["romantic"] |
+| "I like sci-fi but not romance" | preferred: ["scientific"], disliked: ["romantic"] |
+| "I prefer beginner books" | reading_level: "beginner" |
+| "Books by Asimov" | liked_authors: ["Asimov"] |
+
+### Session Memory Flow
+
+1. Turn 1: "I like sci-fi" → stored: `preferred_genres: ["scientific"]`
+2. Turn 2: "I don't like romance" → stored: `disliked_genres: ["romantic"]`
+3. Turn 3: "Books similar to Dune" → results filtered: scientific ×2 boost, romantic excluded
+4. Preferences persist for the entire conversation
+5. "Reset" / "Start over" → session cleared
+
+---
+
 ## Unit Testing
 
-The test suite (`test_fastapi.py`) covers all three layers of the system with **70 tests**.
-
-### Test structure
+The test suite (`tests/test_fastapi.py`) covers all three layers with **70 tests**.
 
 | Section | Scope | Tests |
 |---------|-------|-------|
-| `TestExtractGenreMentions` | `spacy_ner` — genre alias mapping, sentiment window | 8 |
-| `TestExtractReadingLevel` | `spacy_ner` — reading level keyword detection | 5 |
-| `TestParseUserInput` | `spacy_ner` — full preference parsing | 4 |
-| `TestMergeWithSessionMemory` | `spacy_ner` — cross-turn memory accumulation and conflict resolution | 4 |
-| `TestDetectIntent` | `fastapi_app` — CQ1–CQ6 routing + priority ordering | 11 |
-| `TestApplyPreferenceFiltering` | `fastapi_app` — genre exclusion and score boosting | 4 |
-| `TestRecommendByAuthor` | `fastapi_app` — fuzzy author lookup | 4 |
-| `TestRecommendPopular` | `fastapi_app` — popularity ranking and genre filter | 4 |
-| `TestRecommendBeginner` | `fastapi_app` — description-length proxy for difficulty | 3 |
+| `TestExtractGenreMentions` | `nlp.ner` — genre alias mapping, sentiment window | 8 |
+| `TestExtractReadingLevel` | `nlp.ner` — reading level keyword detection | 5 |
+| `TestParseUserInput` | `nlp.ner` — full preference parsing | 4 |
+| `TestMergeWithSessionMemory` | `nlp.ner` — cross-turn memory accumulation and conflict resolution | 4 |
+| `TestDetectIntent` | `services.intent` — CQ1–CQ6 routing + priority ordering | 11 |
+| `TestApplyPreferenceFiltering` | `services.recommender` — genre exclusion and score boosting | 4 |
+| `TestRecommendByAuthor` | `services.recommender` — fuzzy author lookup | 4 |
+| `TestRecommendPopular` | `services.recommender` — popularity ranking and genre filter | 4 |
+| `TestRecommendBeginner` | `services.recommender` — description-length proxy for difficulty | 3 |
 | `TestAPIEndpoints` | FastAPI integration — all endpoints, session memory, response schema | 23 |
 
-One test (`test_chat_cq3_short`) documents the single remaining limitation: the bare `[Author Name] books?` pattern (e.g., "Frank Herbert books?") triggers no signal keyword and falls back to `general_search`. This is the one unresolved edge case from the 30-query benchmark (29/30 = 96.7%).
-
-### How to run
-
 ```bash
-# Activate the virtual environment, then:
 source .venv/bin/activate
-pip install pytest httpx          # one-time, if not already installed
-pytest test_fastapi.py -v
+pip install pytest httpx   # one-time
+pytest tests/ -v
 ```
 
 Expected output: **70 passed** in ~20 s.
